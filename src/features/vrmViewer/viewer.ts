@@ -80,6 +80,7 @@ export class Viewer {
     const parentElement = canvas.parentElement
     const width = parentElement?.clientWidth || canvas.width
     const height = parentElement?.clientHeight || canvas.height
+
     // renderer
     this._renderer = new THREE.WebGLRenderer({
       canvas: canvas,
@@ -92,14 +93,15 @@ export class Viewer {
     // camera
     this._camera = new THREE.PerspectiveCamera(20.0, width / height, 0.1, 20.0)
     this._camera.position.set(0, 1.3, 1.5)
-    this._cameraControls?.target.set(0, 1.3, 0)
-    this._cameraControls?.update()
+
     // camera controls
     this._cameraControls = new OrbitControls(
       this._camera,
       this._renderer.domElement
     )
     this._cameraControls.screenSpacePanning = true
+    // 初期ターゲット（中央）
+    this._cameraControls.target.set(0, 1.3, 0)
     this._cameraControls.update()
 
     window.addEventListener('resize', () => {
@@ -130,21 +132,67 @@ export class Viewer {
   }
 
   /**
-   * VRMのheadノードを参照してカメラ位置を調整する
+   * VRMのheadノードを参照してカメラ注視点と距離・角度を調整する
+   *  - 顔を画面の「右寄り」（四分割1/4〜やや外側）に配置
+   *  - 顔の見かけサイズを小さく（距離を係数で拡大）
+   *  - 角度（Y回り＝方位角、X回り＝俯瞰/煽り）でアングルを変更
+   *  - カメラを動かして“キャラを画面内で10%左へ”寄せる（水平オフセット）
    */
   public resetCamera() {
     const headNode = this.model?.vrm?.humanoid.getNormalizedBoneNode('head')
+    if (!headNode || !this._camera) return
 
-    if (headNode) {
-      const headWPos = headNode.getWorldPosition(new THREE.Vector3())
-      this._camera?.position.set(
-        this._camera.position.x,
-        headWPos.y,
-        this._camera.position.z
-      )
-      this._cameraControls?.target.set(headWPos.x, headWPos.y, headWPos.z)
-      this._cameraControls?.update()
-    }
+    const headWPos = headNode.getWorldPosition(new THREE.Vector3())
+
+    // ===== 距離・角度パラメータ（ユーザー調整値を尊重） =====
+    const distanceScale = 1.2           // 距離倍率
+    const angleY = Math.PI / -1.08      // 方位角（Y回り）
+    const angleX = -Math.PI / -1.03     // 仰角（X回り）
+
+    // 現在距離→スケール
+    const baseDistance = this._camera.position.distanceTo(headWPos)
+    const distance = baseDistance * distanceScale
+
+    // 角度を反映したカメラ位置（head基準の球面座標）
+    const offset = new THREE.Vector3(
+      Math.sin(angleY) * Math.cos(angleX) * distance, // X
+      Math.sin(angleX) * distance,                    // Y
+      Math.cos(angleY) * Math.cos(angleX) * distance  // Z
+    )
+    this._camera.position.copy(headWPos.clone().add(offset))
+
+    // ===== オフセンター量の算出（FOV×距離からワールド量へ換算） =====
+    const vFovRad = THREE.MathUtils.degToRad(this._camera.fov)
+    const hFovRad = 2 * Math.atan(Math.tan(vFovRad / 2) * this._camera.aspect)
+
+    // 右寄り（X方向）：-0.7 で四分割1/4より少し外側
+    const screenOffsetX = -0.7
+    const targetXWorld = Math.tan(hFovRad / 2) * distance * screenOffsetX
+
+    // 注視点（target）はXのみ右へ（Y/Zは頭に合わせる）※後で update() する
+    const target = new THREE.Vector3(
+      headWPos.x + targetXWorld,
+      headWPos.y,
+      headWPos.z
+    )
+
+    // ===== “画面内で10%左へ”はカメラを右へスライドして実現 =====
+    // 半画面幅（ワールド）＝ tan(hFov/2) * distance
+    // 10% 左寄せ → カメラを「右ベクトル」に +0.10 * 半画面幅 だけ動かす
+    const halfWidthWorld = Math.tan(hFovRad / 2) * distance
+    const shiftLeftNDC = 0.10
+    const lateralWorld = halfWidthWorld * shiftLeftNDC
+
+    // カメラの右ベクトル（viewDir × up）
+    const viewDir = target.clone().sub(this._camera.position).normalize()
+    const right = new THREE.Vector3().crossVectors(viewDir, this._camera.up).normalize()
+
+    // カメラを右へ移動（＝被写体は画面内で左に見える）
+    this._camera.position.addScaledVector(right, lateralWorld)
+
+    // 最後に target を反映して更新
+    this._cameraControls?.target.copy(target)
+    this._cameraControls?.update()
   }
 
   public update = () => {

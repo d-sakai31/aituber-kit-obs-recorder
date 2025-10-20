@@ -587,11 +587,11 @@ const Slides: React.FC<SlidesProps> = ({ markdown }) => {
   // スライドの縦のサイズを70%に制限し、アスペクト比を維持
   const calculateSlideSize = () => {
     // 縦のサイズの上限を70vhに設定
-    const maxHeight = '70vh'
+    const maxHeight = '100vh'
     // 横幅をアスペクト比に合わせて計算（16:9）
-    const width = 'calc(70vh * (16 / 9))'
+    const width = 'calc(100vh * (16 / 9))'
     // 横幅が大きすぎる場合は80vwを上限とする
-    const maxWidth = '80vw'
+    const maxWidth = '100vw'
 
     return {
       width: `min(${width}, ${maxWidth})`,
